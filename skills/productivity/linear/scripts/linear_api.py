@@ -131,6 +131,30 @@ def _resolve_team_id(key_or_name: str) -> str | None:
     return None
 
 
+def _resolve_label_id(name: str, team_id: str) -> str | None:
+    """Map a label name to UUID within a team."""
+    q = """query($id: String!) {
+      team(id: $id) { labels(first: 100) { nodes { id name } } }
+    }"""
+    labels = gql(q, {"id": team_id}).get("team", {}).get("labels", {}).get("nodes", [])
+    nl = name.lower()
+    for lbl in labels:
+        if lbl["name"].lower() == nl:
+            return lbl["id"]
+    return None
+
+
+def _resolve_assignee_id(name: str) -> str | None:
+    """Map a user display name to UUID."""
+    q = "query { users(first: 100) { nodes { id name displayName } } }"
+    users = gql(q).get("users", {}).get("nodes", [])
+    nl = name.lower()
+    for u in users:
+        if u.get("name", "").lower() == nl or u.get("displayName", "").lower() == nl:
+            return u["id"]
+    return None
+
+
 def cmd_list_projects(args: argparse.Namespace) -> None:
     if args.team:
         tid = _resolve_team_id(args.team)
@@ -229,7 +253,18 @@ def cmd_create_issue(args: argparse.Namespace) -> None:
         inp["priority"] = args.priority
     if args.parent:
         inp["parentId"] = args.parent
-    # TODO: label + assignee name->id lookup (omitted for v1 brevity)
+    if args.label:
+        lid = _resolve_label_id(args.label, tid)
+        if not lid:
+            sys.stderr.write(f"Label not found: {args.label}\n")
+            sys.exit(1)
+        inp["labelIds"] = [lid]
+    if args.assignee:
+        aid = _resolve_assignee_id(args.assignee)
+        if not aid:
+            sys.stderr.write(f"Assignee not found: {args.assignee}\n")
+            sys.exit(1)
+        inp["assigneeId"] = aid
 
     q = """mutation($input: IssueCreateInput!) {
       issueCreate(input: $input) {
